@@ -1,30 +1,28 @@
-# Muse Glimmer 1.5 30B (Meta's QAD INT4 GGUF) on one DGX Spark: `docker compose up -d --wait` builds llama.cpp
-# b13502, downloads the pinned GGUF, DFlash-2 drafter and vision projector, and returns once the OpenAI-compatible
-# API on :8888 answers. Settings: see .env.example.
+# Muse Glimmer 1.5 30B (Meta's NVFP4) on one DGX Spark with SGLang: `docker compose up -d --wait` pulls SGLang's
+# day-0 Glimmer image, downloads the pinned checkpoint and DFlash-2 drafter, and returns once the OpenAI-compatible
+# API on :8888 answers. Settings: see .env.example. The llama.cpp alternative (INT4 GGUF) is in llama.cpp/.
 name: muse-glimmer
 
 x-image: &image
-  image: ${LLAMA_CPP_IMAGE:-muse-glimmer-llama.cpp:b13502-r1}
-  build:
-    context: .
-    args:
-      LLAMA_COMMIT: fc811bad2d1cf4ddc179b4671fb7a28e81b498ae
+  # lmsysorg/sglang:dev-cu13-muse-glimmer-15 (SGLang PR #59492 at 871b8b40b, linux/arm64, CUDA 13).
+  image: ${SGLANG_IMAGE:-lmsysorg/sglang@sha256:b3bf08e765265b5e5e49a33d1f04e3d335a04dc5b46076f66043c7ab0383e587}
 
 services:
-  # One-shot: fetch the GGUFs into MODEL_DIR and check their sha256. Resumable, and a no-op once the revision
-  # stamps match. Uses the server image because it already ships curl.
+  # One-shot: fetch the checkpoint and drafter into MODEL_DIR. Resumable, and a no-op once the revision stamps match.
   download:
     <<: *image
     entrypoint: ["bash", "/download.sh"]
     environment:
       SPEC: ${SPEC:-dflash}
-      VISION: ${VISION:-on}
-      MODEL_ID: ${MODEL_ID:-meta-models/Muse-Glimmer-1.5-30B-GGUF}
-      MODEL_REVISION: ${MODEL_REVISION:-916bf4e6737f6e99751310a7d4c569f21da516aa}
+      MODEL_ID: ${MODEL_ID:-meta-models/Muse-Glimmer-1.5-30B-NVFP4}
+      MODEL_REVISION: ${MODEL_REVISION:-10be8b0abc62ea899ac715f7d9ad29517b203604}
+      DRAFT_ID: ${DRAFT_ID:-meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant}
+      DRAFT_REVISION: ${DRAFT_REVISION:-29586efd3008f8df8f0c6fd573ec283e3cd85e43}
       HF_TOKEN: ${HF_TOKEN:-}
+      HF_HUB_DISABLE_TELEMETRY: "1"
     volumes:
       - ./tools/download.sh:/download.sh:ro
-      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b}:/models
+      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b-nvfp4}:/models
     healthcheck:
       disable: true
 
@@ -39,32 +37,36 @@ services:
     gpus: all
     network_mode: host
     ipc: host
+    shm_size: 16g
     ulimits:
       memlock: -1
       stack: 67108864
     environment:
-      SPEC: ${SPEC:-dflash}
-      SPEC_DRAFT_MAX: ${SPEC_DRAFT_MAX:-15}
-      VISION: ${VISION:-on}
-      REASONING_EFFORT: ${REASONING_EFFORT:-}
       SERVED_NAME: ${SERVED_NAME:-muse-glimmer}
       HOST: ${HOST:-0.0.0.0}
       PORT: ${PORT:-8888}
       CONTEXT: ${CONTEXT:-262144}
       PARALLEL: ${PARALLEL:-4}
-      UBATCH: ${UBATCH:-}
-      TEMP: ${TEMP:-1.0}
-      TOP_P: ${TOP_P:-0.95}
-      TOP_K: ${TOP_K:-64}
-      MIN_P: ${MIN_P:-0}
+      MEM_FRACTION: ${MEM_FRACTION:-0.5}
+      PREFILL_CHUNK: ${PREFILL_CHUNK:-8192}
+      FP4_BACKEND: ${FP4_BACKEND:-flashinfer_cudnn}
+      SPEC: ${SPEC:-dflash}
+      DRAFT_TOKENS: ${DRAFT_TOKENS:-16}
+      REASONING_EFFORT: ${REASONING_EFFORT:-}
       API_KEY: ${API_KEY:-}
+      HF_HUB_OFFLINE: "1"
+      TORCH_CUDA_ARCH_LIST: "12.1a"
+      FLASHINFER_CUDA_ARCH_LIST: "12.1a"
+      CUTE_DSL_ARCH: sm_121a
     volumes:
       - ./tools/serve.sh:/serve.sh:ro
-      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b}:/models:ro
+      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b-nvfp4}:/models:ro
+      # Triton, FlashInfer and CuTe-DSL JIT caches, so a restart skips the compiles.
+      - ${KERNEL_CACHE:-~/.cache/muse-glimmer-1.5-30b-nvfp4/.jit-cache}:/root/.cache
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://127.0.0.1:${PORT:-8888}/health"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 10m
-      start_interval: 5s
+      start_period: 30m
+      start_interval: 10s

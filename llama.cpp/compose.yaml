@@ -1,0 +1,74 @@
+# Alternative: Muse Glimmer 1.5 30B (Meta's QAD INT4 GGUF) on llama.cpp. Run from this folder:
+# `docker compose up -d --wait` builds llama.cpp
+# b13502, downloads the pinned GGUF, DFlash-2 drafter and vision projector, and returns once the OpenAI-compatible
+# API on :8888 answers. Settings: see .env.example.
+name: muse-glimmer-llamacpp
+
+x-image: &image
+  image: ${LLAMA_CPP_IMAGE:-muse-glimmer-llama.cpp:b13502-r1}
+  build:
+    context: .
+    args:
+      LLAMA_COMMIT: fc811bad2d1cf4ddc179b4671fb7a28e81b498ae
+
+services:
+  # One-shot: fetch the GGUFs into MODEL_DIR and check their sha256. Resumable, and a no-op once the revision
+  # stamps match. Uses the server image because it already ships curl.
+  download:
+    <<: *image
+    entrypoint: ["bash", "/download.sh"]
+    environment:
+      SPEC: ${SPEC:-dflash}
+      VISION: ${VISION:-on}
+      MODEL_ID: ${MODEL_ID:-meta-models/Muse-Glimmer-1.5-30B-GGUF}
+      MODEL_REVISION: ${MODEL_REVISION:-916bf4e6737f6e99751310a7d4c569f21da516aa}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./download.sh:/download.sh:ro
+      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b}:/models
+    healthcheck:
+      disable: true
+
+  muse-glimmer:
+    <<: *image
+    entrypoint: ["bash", "/serve.sh"]
+    container_name: muse-glimmer-llamacpp
+    restart: ${RESTART:-no}
+    depends_on:
+      download:
+        condition: service_completed_successfully
+    gpus: all
+    network_mode: host
+    ipc: host
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      SPEC: ${SPEC:-dflash}
+      SPEC_DRAFT_MAX: ${SPEC_DRAFT_MAX:-7}
+      SPEC_DRAFT_P_MIN: ${SPEC_DRAFT_P_MIN:-0}
+      SPEC_DRAFT_SAMPLING: ${SPEC_DRAFT_SAMPLING:-greedy}
+      SWA_FULL: ${SWA_FULL:-off}
+      VISION: ${VISION:-on}
+      REASONING_EFFORT: ${REASONING_EFFORT:-}
+      SERVED_NAME: ${SERVED_NAME:-muse-glimmer}
+      HOST: ${HOST:-0.0.0.0}
+      PORT: ${PORT:-8888}
+      CONTEXT: ${CONTEXT:-262144}
+      PARALLEL: ${PARALLEL:-4}
+      UBATCH: ${UBATCH:-}
+      TEMP: ${TEMP:-1.0}
+      TOP_P: ${TOP_P:-0.95}
+      TOP_K: ${TOP_K:-64}
+      MIN_P: ${MIN_P:-0}
+      API_KEY: ${API_KEY:-}
+    volumes:
+      - ./serve.sh:/serve.sh:ro
+      - ${MODEL_DIR:-~/.cache/muse-glimmer-1.5-30b}:/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:${PORT:-8888}/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10m
+      start_interval: 5s
