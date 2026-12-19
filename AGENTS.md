@@ -1,13 +1,15 @@
 # AGENTS.md
 
 Serve Muse Glimmer 1.5 30B (Meta, dense, vision) on one DGX Spark via Docker Compose, with Meta's DFlash-2 drafter.
-Default (repo root): SGLang day-0 image, Meta's NVFP4 checkpoint, cuDNN FP4 GEMM. Alternative (`llama.cpp/`): llama.cpp
+Default (repo root): SGLang day-0 image + a tool-parser fix (Dockerfile), Meta's NVFP4 checkpoint, cuDNN FP4 GEMM. Alternative (`llama.cpp/`): llama.cpp
 b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 
 ## Layout
 - `compose.yaml`: `download` (`hf download` of the pinned revisions into `main/` and `assistant/`) -> `muse-glimmer`
   (`sglang.launch_server`, healthcheck on `/health`, start_period 30m). Knobs are `${VAR:-default}` plus
   `tools/serve.sh`. `.env.example` documents them. JIT caches in `MODEL_DIR/.jit-cache`.
+- `Dockerfile`: FROM the pinned day-0 image, runs `tools/patch_muse_parser.py` (schema-aware argument decoding);
+  image `muse-glimmer-sglang:871b8b4-r1`.
 - `tools/download.sh`, `tools/serve.sh`: fetch, launch; keep the directory names in step.
   `tools/check.py`: functional checks (+ `--needle N`), works against both engines.
 - `llama.cpp/`: `compose.yaml` (project `muse-glimmer-llamacpp`, container `muse-glimmer-llamacpp`), `Dockerfile`
@@ -72,6 +74,10 @@ b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 - "DFlash2 fused selection disabled: requires SM100" in the log; draft attention forced to flashinfer.
 - Prompt cache (8K): cold 6.2 s, same 0.27 s, appended 0.25 s. 56.5 GB on the GPU at MEM_FRACTION 0.5.
 - `up --wait` 2m13 with a warm JIT cache, ~5 min cold (FlashInfer autotune ~2 min).
+- Tool parser bug in PR #59492 (`function_call/muse_glimmer_detector.py`, `_decode_value`): json.loads on every
+  parameter, so string ids came back as numbers (smoke BFCL simple_python_218: `patient_id` 546382). Fixed in
+  Dockerfile; checked by feeding the same ATEM text through both images and by `check.py` string argument. The
+  NVFP4 smoke (2026-12-19 14:01) ran on the unpatched image.
 - `--default-chat-template-kwargs` takes JSON (REASONING_EFFORT). Sampling defaults come from
   generation_config.json (1.0 / 0.95 / top_k 64), same as the card.
 

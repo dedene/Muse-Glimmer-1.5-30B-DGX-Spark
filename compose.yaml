@@ -4,8 +4,11 @@
 name: muse-glimmer
 
 x-image: &image
-  # lmsysorg/sglang:dev-cu13-muse-glimmer-15 (SGLang PR #59492 at 871b8b40b, linux/arm64, CUDA 13).
-  image: ${SGLANG_IMAGE:-lmsysorg/sglang@sha256:b3bf08e765265b5e5e49a33d1f04e3d335a04dc5b46076f66043c7ab0383e587}
+  # lmsysorg/sglang:dev-cu13-muse-glimmer-15 (SGLang PR #59492 at 871b8b40b, linux/arm64, CUDA 13) plus the tool
+  # parser fix in Dockerfile.
+  image: ${SGLANG_IMAGE:-muse-glimmer-sglang:871b8b4-r1}
+  build:
+    context: .
 
 services:
   # One-shot: fetch the checkpoint and drafter into MODEL_DIR. Resumable, and a no-op once the revision stamps match.

@@ -2,7 +2,7 @@
 
 ![Muse Glimmer 1.5 on one DGX Spark: 40 tok/s decode](promo/card.png)
 
-Serve [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) on one NVIDIA DGX Spark with SGLang. One command pulls SGLang's day-0 Glimmer image, downloads Meta's own NVFP4 checkpoint and its DFlash-2 drafter, and starts an OpenAI-compatible API with reasoning, tool calls and image input.
+Serve [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) on one NVIDIA DGX Spark with SGLang. One command builds on SGLang's day-0 Glimmer image (plus a tool-call fix), downloads Meta's own NVFP4 checkpoint and its DFlash-2 drafter, and starts an OpenAI-compatible API with reasoning, tool calls and image input.
 
 Muse Glimmer 1.5 is a dense 30B model from Meta Superintelligence Labs for agentic and coding work, with image input and a 1M+ context window. Dense matters on the Spark: every token reads all the weights through about 273 GB/s of memory bandwidth, so plain decoding runs at about 13 tok/s. Meta's DFlash-2 drafter brings one request to 40 tok/s on average and four requests to 134 tok/s together, without changing the output. Running the FFN layers on the GB10's FP4 tensor cores doubles prefill compared with llama.cpp.
 
@@ -13,8 +13,8 @@ Muse Glimmer 1.5 is a dense 30B model from Meta Superintelligence Labs for agent
 ```bash
 git clone https://github.com/dedene/Muse-Glimmer-1.5-30B-DGX-Spark.git
 cd Muse-Glimmer-1.5-30B-DGX-Spark
-docker compose up -d --wait     # pull the image, download 19.3 GB (first run only), load, compile, wait until healthy
-tools/check.py                  # model id, reasoning effort, tool call and round trip, streaming, Dutch, an image
+docker compose up -d --wait     # build the image, download 19.3 GB (first run only), load, compile, wait until healthy
+tools/check.py                  # model id, reasoning effort, tool calls and round trip, streaming, Dutch, an image
 docker compose down
 ```
 
@@ -35,10 +35,10 @@ The model always reasons before it answers. The reasoning comes back in `message
 ## How it is put together
 
 - **`compose.yaml`:** `download` fetches the pinned checkpoint and drafter, then `muse-glimmer` serves. A healthcheck hits `/health`.
-- **Image:** `lmsysorg/sglang:dev-cu13-muse-glimmer-15`, SGLang's day-0 build of [PR #59492](https://github.com/sgl-project/sglang/pull/59492) for arm64 and CUDA 13, pinned by digest. It has Glimmer 1.5's model, vision, DFlash-2 drafter, and the `muse` reasoning and tool-call parsers.
+- **`Dockerfile`:** `lmsysorg/sglang:dev-cu13-muse-glimmer-15`, SGLang's day-0 build of [PR #59492](https://github.com/sgl-project/sglang/pull/59492) for arm64 and CUDA 13, pinned by digest, plus one fix (`tools/patch_muse_parser.py`, see below). The image has Glimmer 1.5's model, vision, DFlash-2 drafter, and the `muse` reasoning and tool-call parsers.
 - **`tools/download.sh`:** `hf download` of the pinned Hugging Face revisions, resumable, sha256 checked per file.
 - **`tools/serve.sh`:** `sglang.launch_server` with BF16 KV cache, the NVFP4 drafter (16-token blocks), four requests at once, and the cuDNN FP4 matmul (see below).
-- **`tools/check.py`:** functional checks, plus `--needle N` for a long-context recall test.
+- **`tools/check.py`:** functional checks, including a string argument that looks like a number, plus `--needle N` for a long-context recall test.
 - **`llama.cpp/`:** the alternative on llama.cpp with Meta's INT4 GGUF. Starts in 20 seconds and needs less memory; 20% slower decode and half the prefill. Run `docker compose up -d --wait` from that folder.
 
 ### The weights, and the FP4 matmul
@@ -48,6 +48,10 @@ Meta trained Glimmer 1.5 for 4-bit inference (quantization-aware distillation fr
 On SM120 GPUs, SGLang picks Marlin for Glimmer's FP4 layers on its own. Marlin unpacks the weights to BF16 (W4A16), so the FP4 tensor cores sit idle and prefill runs at llama.cpp's speed. `tools/serve.sh` sets `--fp4-gemm-backend flashinfer_cudnn`, which runs the FFN matmuls in NVFP4 on the tensor cores: the scheme Meta trained, and twice the prefill.
 
 The DFlash-2 drafter (about 2.8B, 5 layers, NVFP4 weights) proposes a block of 16 tokens per step and the 30B checks every one, so answers are the same as without it.
+
+### The tool-call fix
+
+The day-0 `muse` tool parser decodes every argument as JSON, whatever the tool's schema says. A string parameter that looks like a number or a boolean, such as an order id `"546382"`, a postcode or `"true"`, reaches the client as `546382` or `true`. llama.cpp's parser follows the schema. `tools/patch_muse_parser.py` makes SGLang's do the same at image build time: when the schema allows a string, the value stays text. Numbers, booleans, arrays and objects are decoded as before. The build fails if the patched code has moved.
 
 ## Configuration
 
@@ -66,7 +70,7 @@ Copy `.env.example` to `.env` and uncomment what you want to change, then `docke
 | `PORT`, `HOST`, `SERVED_NAME` | 8888, 0.0.0.0, muse-glimmer | |
 | `API_KEY` | empty | Bearer token, when set. |
 | `RESTART` | `no` | `unless-stopped` to come back after a reboot. |
-| `SGLANG_IMAGE`, `MODEL_REVISION`, `DRAFT_REVISION` | pinned | Re-run `tools/check.py` after a bump. |
+| `SGLANG_IMAGE`, `MODEL_REVISION`, `DRAFT_REVISION` | pinned | The image is built locally from `Dockerfile`. Re-run `tools/check.py` after a bump. |
 
 ## Speed
 
@@ -89,7 +93,7 @@ On llama.cpp the other lossless knobs didn't help: drafter p-min 0.3, n-gram dra
 ## Notes
 
 - **Memory.** 19.7 GB of weights with the vision encoder, 2.2 GB drafter, the rest of `MEM_FRACTION` goes to the KV pool and CUDA graphs: 56.5 GB on the GPU at 0.5. Only the 13 global-attention layers keep the whole context (2 KV heads); the other 39 use a 2,048-token sliding window.
-- **Day-0 software.** The image is SGLang's build of a draft PR. Expect a pinned bump once Glimmer support lands in a release.
+- **Day-0 software.** The image is SGLang's build of a draft PR. Expect a pinned bump once Glimmer support lands in a release; check whether the tool-call fix is still needed then.
 - **The API is open on the LAN** unless you set `API_KEY`.
 
 ## As an agent: benchmark results

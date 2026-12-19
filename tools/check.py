@@ -131,6 +131,24 @@ def tool_round_trip(srv: Server):
     return "EV-4471" in answer and not msg.get("tool_calls"), f"answer {answer[:90]!r}"
 
 
+ORDER_TOOL = {"type": "function", "function": {
+    "name": "get_order",
+    "description": "Look up an order by its id.",
+    "parameters": {"type": "object", "required": ["order_id"], "properties": {
+        "order_id": {"type": "string", "description": "The order id, digits only"}}}}}
+
+
+def string_argument(srv: Server):
+    """A string parameter that looks like a number must arrive as a string (SGLang parser fix in Dockerfile)."""
+    msg = srv.ask("Look up order 546382.", tools=[ORDER_TOOL], tool_choice="auto", max_tokens=4096, temperature=0, **OFF)
+    calls = msg.get("tool_calls") or []
+    if not calls:
+        return False, f"no tool call; content {clean(msg.get('content'))[:160]!r}"
+    raw = calls[0].get("function", {}).get("arguments", {})
+    args = json.loads(raw) if isinstance(raw, str) else raw
+    return args.get("order_id") == "546382", f"arguments {raw if isinstance(raw, str) else json.dumps(raw)}"
+
+
 def streaming(srv: Server):
     think, answer = srv.stream("What is the capital of Belgium? One word.", max_tokens=4096, temperature=0, **OFF)
     text = clean(answer)
@@ -202,7 +220,8 @@ def main() -> None:
 
     srv = Server(args.url, args.model)
     checks = [(fn.__name__.replace("_", " "), fn) for fn in
-              (model_listed, effort_low, effort_default, tool_call, tool_round_trip, streaming, dutch, image)]
+              (model_listed, effort_low, effort_default, tool_call, string_argument, tool_round_trip, streaming, dutch,
+               image)]
     checks += [(f"needle {n:,}", lambda s, n=n: needle(s, n)) for n in args.needle]
     failures = 0
     for name, check in checks:
