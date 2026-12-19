@@ -1,10 +1,10 @@
 # Muse Glimmer 1.5 30B on a single DGX Spark (SGLang + NVFP4 + DFlash-2, Docker Compose)
 
-![Muse Glimmer 1.5 on one DGX Spark: 40 tok/s decode](promo/card.png)
+![Muse Glimmer 1.5 on one DGX Spark: 38 tok/s decode](promo/card.png)
 
 Serve [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) on one NVIDIA DGX Spark with SGLang. One command builds on SGLang's day-0 Glimmer image (plus a tool-call fix), downloads Meta's own NVFP4 checkpoint and its DFlash-2 drafter, and starts an OpenAI-compatible API with reasoning, tool calls and image input.
 
-Muse Glimmer 1.5 is a dense 30B model from Meta Superintelligence Labs for agentic and coding work, with image input and a 1M+ context window. Dense matters on the Spark: every token reads all the weights through about 273 GB/s of memory bandwidth, so plain decoding runs at about 13 tok/s. Meta's DFlash-2 drafter brings one request to 40 tok/s on average and four requests to 134 tok/s together, without changing the output. Running the FFN layers on the GB10's FP4 tensor cores doubles prefill compared with llama.cpp.
+Muse Glimmer 1.5 is a dense 30B model from Meta Superintelligence Labs for agentic and coding work, with image input and a 1M+ context window. Dense matters on the Spark: every token reads all the weights through about 273 GB/s of memory bandwidth, so plain decoding runs at about 13 tok/s. Meta's DFlash-2 drafter brings one request to 38 to 40 tok/s on average and four requests to 117 to 138 tok/s together (it varies between runs), without changing the output. Running the FFN layers on the GB10's FP4 tensor cores doubles prefill compared with llama.cpp.
 
 **Hardware:** DGX Spark (GB10, sm_121, aarch64), driver 580, CUDA 13, Docker with the NVIDIA Container Toolkit and Compose v2. About 20 GB free disk for the weights plus the SGLang image. The server takes about 60 GB of the Spark's memory (`MEM_FRACTION=0.5`).
 

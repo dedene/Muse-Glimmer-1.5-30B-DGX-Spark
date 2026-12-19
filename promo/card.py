@@ -151,7 +151,7 @@ text(312, 208, "30B dense · Meta's NVFP4 · vision", 38, 400, GRAY, -.3)
 # Headline and hero number.
 end = text(M, 390, "ONE", 146, 600, ACCENT, -5)
 text(end + 40, 390, "DGX SPARK", 146, 600, tracking=-5)
-end = text(M - 6, 812, "40", 486, 600, tracking=-26)
+end = text(M - 6, 812, "38", 486, 600, tracking=-26)
 text(end + 52, 620, "tok/s", 100, 300, GRAY, -2)
 text(end + 50, 774, "DECODE", 136, 600, tracking=-2)
 
@@ -161,11 +161,11 @@ text(end + 16, 930, "the prefill of llama.cpp, on FP4 tensor cores", 48, 400, tr
 text(1896, 930, "Dense, and still quick.", 37, 400, "#dfe2ff", -.4, center=True, italic=True)
 
 # Stats on glass plates: the prefill story gets the wide plate.
-widths, gap, top, bottom = [690, 518, 530, 530], 24, 1008, 1300
+widths, gap, top, bottom = [650, 560, 470, 588], 24, 1008, 1300
 x = M
 stats = [
     (["1.1k", "→", "2.1k"], "tok/s", "Prefill at 27K, llama.cpp vs this"),
-    (["134"], "tok/s", "4 streams together"),
+    (["117–138"], "tok/s", "4 streams together"),
     (["1.3"], "s", "Agent loop: wait per step"),
     (["Vision"], "", "Reads images and screenshots"),
 ]
