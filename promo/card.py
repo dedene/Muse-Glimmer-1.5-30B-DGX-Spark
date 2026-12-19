@@ -121,12 +121,12 @@ text(end + 20, 1151, "tok/s", 44, 400, GRAY, -1)
 for left, number, unit in [(856, "134", "tok/s"), (1423, "1.3", "s")]:
     end = text(left, 1151, number, 104, 500, tracking=-3)
     text(end + 20, 1151, unit, 44, 400, GRAY, -1)
-text(1963, 1151, "Images in", 100, 500, tracking=-3)
+text(1963, 1151, "Vision", 100, 500, tracking=-3)
 for left, label in [
     (110, "Prefill at 27K, llama.cpp vs this"),
     (856, "4 streams together"),
     (1423, "Agent loop: wait per step"),
-    (1963, "Vision projector included"),
+    (1963, "Reads images and screenshots"),
 ]:
     text(left, 1228, label, 33, 400, GRAY, -.3)
 
