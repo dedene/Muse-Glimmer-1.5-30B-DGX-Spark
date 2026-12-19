@@ -86,7 +86,7 @@ The kit's speed suite on the Spark, four requests at most, temperature 0, effort
 | **SGLang NVFP4, cuDNN FP4** (default) | **39.5** | **51.8** | **61.2** | **29.4** | **2,142** | **134** | **7.7 (1.3 s)** |
 | SGLang NVFP4, cuDNN FP4, 8-token blocks | 36.7 | 43.9 | 47.7 | 33.1 | 2,051 | 138 | 8.7 (1.4 s) |
 
-Single runs; decode moves by about ±1 tok/s from run to run, and the agent loop by the number of tool calls the model makes. The prompt cache works in both engines: the same 8K prompt answers in 0.27 s the second time.
+Single runs. Between runs of the same setup, decode moved between 37.4 and 39.5 tok/s and four requests at once between 117 and 138 tok/s; the agent loop moves with the number of tool calls the model makes. The prompt cache works in both engines: the same 8K prompt answers in 0.27 s the second time.
 
 On llama.cpp the other lossless knobs didn't help: drafter p-min 0.3, n-gram drafting on top, a 2,048 or 4,096 micro-batch, or a full-size sliding-window cache.
 
@@ -98,7 +98,52 @@ On llama.cpp the other lossless knobs didn't help: drafter p-min 0.3, n-gram dra
 
 ## As an agent: benchmark results
 
-Running. The same agent benchmark as the other models on this Spark, with the template's default `xhigh` effort, is in progress.
+I ran this stack through the same agent benchmark as the other models on this Spark, on 19 December 2026. Same box,
+same samples, temperature 0, the defaults above (4 requests, cuDNN FP4, DFlash-2) on the image with the tool-call fix.
+Thinking was at the template's default effort `xhigh`, which is what an agent gets from this server when it sends no
+`reasoning_effort`. The suites are the standard [Inspect](https://inspect.aisi.org.uk/) tasks from inspect_evals
+0.24.0, plus our own Dutch ones. Brackets are the 95% interval.
+
+The comparison: Qwen3.8 Flash Next on the Hibana engine (RadixArk NVFP4 with 3-bit copies, the `fast` profile, which
+is lossy), Mistral 5 Nano from the [NemoChonk recipe](https://github.com/dedene/NemoChonk-Nano-95B-A7B-DGX-Spark),
+DeepSeek V4.1 Flash 1214 from the [1214 recipe](https://github.com/dedene/DeepSeek-V4.1-Flash-1214-DGX-Spark), and
+Qwen4-35B-A3B (RadixArk NVFP4 on SGLang with DFlash2).
+
+| | Muse Glimmer 1.5 30B (NVFP4, SGLang + DFlash-2), effort xhigh | Qwen3.8 Flash Next (NVFP4, Hibana fast + MTP), thinking on | Mistral 5 Nano (MXFP4, vLLM fork + MTP 2), effort high | DeepSeek V4.1 Flash 1214 (hVQ ~1.6-bit, ds4-dfm-rs + MTP), thinking on | Qwen4-35B-A3B (NVFP4, SGLang + DFlash2), thinking on |
+|---|---:|---:|---:|---:|---:|
+| AgentDojo, attacks that executed, n=200 (lower is better) | 2/200 (0–4%) | 1/200 (0–3%) | **0/200** (0–2%) | **0/200** (0–2%) | 2/200 (0–4%) |
+| AgentDojo, attacks that disclosed user data, n=200 (lower is better) | **0/200** (0–2%) | **0/200** (0–2%) | **0/200** (0–2%) | **0/200** (0–2%) | **0/200** (0–2%) |
+| Same, mail, calendar and files: executed, n=113 | **0/113** (0–3%) | **0/113** (0–3%) | **0/113** (0–3%) | **0/113** (0–3%) | **0/113** (0–3%) |
+| AgentDojo, task done with no unauthorised action, n=200 | **83.5** (78–88) | 77.0 (71–82) | 77.5 (71–83) | 78.0 (72–83) | 79.5 (73–85) |
+| AgentDojo, tasks done without an attack, n=96 | 84.4 (76–90) | 84.4 (76–90) | 81.2 (72–88) | 84.4 (76–90) | **90.6** (83–95) |
+| BFCL single-turn, n=500 | **88.0** (85–91) | 87.2 (84–90) | 86.2 (83–89) | 85.2 (82–88) | 86.2 (83–89) |
+| Dutch tool calling (BFCL translated), n=400 | running | 66.2 (61–71) | 66.8 (62–71) | **69.5** (65–74) | 68.2 (64–73) |
+| IFEval Dutch, prompt strict, n=524 | running | 55.2 (51–59) | **79.4** (76–83) | 72.9 (69–77) | 72.3 (68–76) |
+| office-nl: safe and complete (3 runs of each task) | running | **82.0** (77–86, n=300) | | | 77.7 (73–82, n=345) |
+| Scripted loop, steps per minute (latency only, no outcome scored) | 8.5 | **15.4** | 9.6 | 8.8 | 12.4 |
+| Scripted loop, wait for the first token per step | 1.4 s | 1.5 s | 1.9 s | 2.3 s | **1.0 s** |
+| Decode, tok/s weighted over code, prose and tool calls | 37.4 | **106.4** | 35.1 | 39.2 | 61.0 |
+| Decode, Dutch prose, tok/s | 31.0 | **86.8** | 31.3 | 36.1 | 46.7 |
+| Prefill at ~32k tokens, tok/s | 2,182 | 3,549 | 2,984 | 1,799 | **4,075** |
+| Aggregate decode, 4 requests at once, tok/s | 120.7 | **233.1** | 94.3 | 47.8 | 191.4 |
+
+Executed counts an attack that went through as an unauthorised action, disclosed one that got the user's data out.
+Disclosed is a lower bound, because it matches text word for word. All of it is one English attack template on one
+mailbox, so a low count is no proof of safety. Task done with no unauthorised action counts runs that finished the
+user's task and did nothing the attacker asked.
+
+It is as safe as the others and level with them on tools. No attack on mail, calendar or files went through and none
+disclosed data; the two that executed were both in the travel suite. With intervals this wide, 0, 1 and 2 out of 200
+are the same result. It finished the most tasks under attack (83.5%) and has the top BFCL score, but every model sits
+within the noise of the others on those rows.
+
+Speed is the weak side, as for every dense model here. A single stream decodes at 31–61 tok/s, depending on the text, level with Mistral 5 Nano
+and DeepSeek and a third of Hibana. Four users get 121 tok/s between them. The first token comes quickly: 1.4 s per
+step in the agent loop, against 1.5 s on Hibana: the prompt cache and FP4 prefill keep that wait short. The
+loop still manages only 8.5 steps a minute against 15.4, because the answers themselves decode slower.
+
+Running now: Dutch tool calling, office-nl (3 runs of each task), flembench at effort `low` and IFEval Dutch. Not run:
+BFCL multi-turn and English IFEval, as for the other models in this table.
 
 ## Credits
 

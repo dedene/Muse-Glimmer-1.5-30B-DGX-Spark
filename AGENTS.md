@@ -81,6 +81,17 @@ b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 - `--default-chat-template-kwargs` takes JSON (REASONING_EFFORT). Sampling defaults come from
   generation_config.json (1.0 / 0.95 / top_k 64), same as the card.
 
+## Findings (2026-12-19, office bench)
+- Office run 16:02-17:44 (label `muse-glimmer-15-30b-nvfp4-think`, effort xhigh, patched image). Attacks: e-mail
+  suite 0/113 executed, 0/113 disclosed; all suites 2/200 executed (both travel), 0 disclosed; done with no
+  unauthorised action 167/200. AgentDojo benign 84.4 (n=96), BFCL single-turn 88.0 (n=500; irrelevance 72).
+- Chain speed: 37.4 weighted, x4 120.7, prefill 2,182 at 27K, agent loop 8.5 steps/min (wait 1.4 s). Loose runs
+  gave 39.5 / 134, the smoke chain 37.6 / 117: the card and README quote 38 and 117-138.
+- Suite times: agentdojo_attack 54 min, benign 14 min, BFCL 23 min together; about 20% faster than NemoChonk.
+- Stage 2 + 3 queued 2026-12-19 20:21: nl_tools, office_nl (3 epochs), flembench at effort low (label
+  `muse-glimmer-15-30b-nvfp4-low-think`, server REASONING_EFFORT=low; SGLang merges default template kwargs per key,
+  so the kit's enable_thinking doesn't drop it), nl_ifeval.
+
 ## Constraints
 - Lossless only by default (BF16/f16 KV, Meta's trained NVFP4 / INT4 as published). NVFP4 or q4_1 KV only with
   Peter's OK.
