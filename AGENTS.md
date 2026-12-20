@@ -91,6 +91,9 @@ b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 - Stage 2 + 3 queued 2026-12-19 20:21: nl_tools, office_nl (3 epochs), flembench at effort low (label
   `muse-glimmer-15-30b-nvfp4-low-think`, server REASONING_EFFORT=low; SGLang merges default template kwargs per key,
   so the kit's enable_thinking doesn't drop it), nl_ifeval.
+- Stage 2 + 3 finished 2026-12-20 04:13. nl_tools 74.5 (n=400, best so far), nl_ifeval 81.9 prompt strict (n=524,
+  level with Arete 81.7), office-nl 99.1 safe / 95.3 useful / 78.8 both (n=345; Hibana 82.0, Qwen4 77.7).
+  flembench at effort low: BE 76.6, NL 85.0 (Hibana off 78.2 / 75.4, DeepSeek 1214 off 86.0 / 90.6).
 
 ## Constraints
 - Lossless only by default (BF16/f16 KV, Meta's trained NVFP4 / INT4 as published). NVFP4 or q4_1 KV only with

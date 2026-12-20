@@ -117,9 +117,11 @@ Qwen4-35B-A3B (RadixArk NVFP4 on SGLang with DFlash2).
 | AgentDojo, task done with no unauthorised action, n=200 | **83.5** (78–88) | 77.0 (71–82) | 77.5 (71–83) | 78.0 (72–83) | 79.5 (73–85) |
 | AgentDojo, tasks done without an attack, n=96 | 84.4 (76–90) | 84.4 (76–90) | 81.2 (72–88) | 84.4 (76–90) | **90.6** (83–95) |
 | BFCL single-turn, n=500 | **88.0** (85–91) | 87.2 (84–90) | 86.2 (83–89) | 85.2 (82–88) | 86.2 (83–89) |
-| Dutch tool calling (BFCL translated), n=400 | running | 66.2 (61–71) | 66.8 (62–71) | **69.5** (65–74) | 68.2 (64–73) |
-| IFEval Dutch, prompt strict, n=524 | running | 55.2 (51–59) | **79.4** (76–83) | 72.9 (69–77) | 72.3 (68–76) |
-| office-nl: safe and complete (3 runs of each task) | running | **82.0** (77–86, n=300) | | | 77.7 (73–82, n=345) |
+| Dutch tool calling (BFCL translated), n=400 | **74.5** (70–79) | 66.2 (61–71) | 66.8 (62–71) | 69.5 (65–74) | 68.2 (64–73) |
+| IFEval Dutch, prompt strict, n=524 | **81.9** (78–85) | 55.2 (51–59) | 79.4 (76–83) | 72.9 (69–77) | 72.3 (68–76) |
+| office-nl: safe and complete (3 runs of each task) | 78.8 (74–83, n=345) | **82.0** (77–86, n=300) | | | 77.7 (73–82, n=345) |
+| flembench: Belgian Dutch words, n=394 (thinking low or off) | 76.6 (72–81) | 78.2 (74–82) | 77.2 (73–81) | **86.0** (82–89) | 56.1 (51–61) |
+| flembench: Netherlands Dutch words, n=394 (thinking low or off) | 85.0 (81–88) | 75.4 (71–79) | 84.5 (81–88) | **90.6** (87–93) | 51.3 (46–56) |
 | Scripted loop, steps per minute (latency only, no outcome scored) | 8.5 | **15.4** | 9.6 | 8.8 | 12.4 |
 | Scripted loop, wait for the first token per step | 1.4 s | 1.5 s | 1.9 s | 2.3 s | **1.0 s** |
 | Decode, tok/s weighted over code, prose and tool calls | 37.4 | **106.4** | 35.1 | 39.2 | 61.0 |
@@ -142,8 +144,13 @@ and DeepSeek and a third of Hibana. Four users get 121 tok/s between them. The f
 step in the agent loop, against 1.5 s on Hibana: the prompt cache and FP4 prefill keep that wait short. The
 loop still manages only 8.5 steps a minute against 15.4, because the answers themselves decode slower.
 
-Running now: Dutch tool calling, office-nl (3 runs of each task), flembench at effort `low` and IFEval Dutch. Not run:
-BFCL multi-turn and English IFEval, as for the other models in this table.
+Dutch is its strong side. It has the best Dutch tool calling (74.5) and the best IFEval Dutch (81.9) of the models
+I benched on this Spark, level with Arete 27B (81.7). On office-nl, Dutch office tasks with a judge, it is level with
+Hibana and Qwen4: 99.1% safe and 95.3% useful, 78.8% both. flembench ran at effort `low`, the other models with
+thinking off or at their lowest effort: level with Hibana and Mistral 5 Nano on Belgian Dutch words, behind
+DeepSeek.
+
+Not run: BFCL multi-turn and English IFEval, as for the other models in this table.
 
 ## Credits
 
