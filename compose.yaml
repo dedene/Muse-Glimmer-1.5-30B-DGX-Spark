@@ -6,7 +6,7 @@ name: muse-glimmer
 x-image: &image
   # lmsysorg/sglang:dev-cu13-muse-glimmer-15 (SGLang PR #59492 at 871b8b40b, linux/arm64, CUDA 13) plus the tool
   # parser fix in Dockerfile.
-  image: ${SGLANG_IMAGE:-muse-glimmer-sglang:871b8b4-r1}
+  image: ${SGLANG_IMAGE:-muse-glimmer-sglang:871b8b4-r2}
   build:
     context: .
 
@@ -53,6 +53,10 @@ services:
       MEM_FRACTION: ${MEM_FRACTION:-0.5}
       PREFILL_CHUNK: ${PREFILL_CHUNK:-8192}
       FP4_BACKEND: ${FP4_BACKEND:-flashinfer_cudnn}
+      # Prefill patches from tools/patch_muse_prefill.py (0 / 1 turns one off).
+      MARLIN_PREFILL_ROWS: ${MARLIN_PREFILL_ROWS:-1024}
+      MUSE_FUSED_ADD_NORM: ${MUSE_FUSED_ADD_NORM:-1}
+      SGLANG_DISABLE_SILU_FP4_QUANT_FUSION: ${SGLANG_DISABLE_SILU_FP4_QUANT_FUSION:-0}
       SPEC: ${SPEC:-dflash}
       DRAFT_TOKENS: ${DRAFT_TOKENS:-16}
       REASONING_EFFORT: ${REASONING_EFFORT:-}

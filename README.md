@@ -35,7 +35,7 @@ The model always reasons before it answers. The reasoning comes back in `message
 ## How it is put together
 
 - **`compose.yaml`:** `download` fetches the pinned checkpoint and drafter, then `muse-glimmer` serves. A healthcheck hits `/health`.
-- **`Dockerfile`:** `lmsysorg/sglang:dev-cu13-muse-glimmer-15`, SGLang's day-0 build of [PR #59492](https://github.com/sgl-project/sglang/pull/59492) for arm64 and CUDA 13, pinned by digest, plus one fix (`tools/patch_muse_parser.py`, see below). The image has Glimmer 1.5's model, vision, DFlash-2 drafter, and the `muse` reasoning and tool-call parsers.
+- **`Dockerfile`:** `lmsysorg/sglang:dev-cu13-muse-glimmer-15`, SGLang's day-0 build of [PR #59492](https://github.com/sgl-project/sglang/pull/59492) for arm64 and CUDA 13, pinned by digest, plus two patches: the tool-call fix (`tools/patch_muse_parser.py`) and faster prefill (`tools/patch_muse_prefill.py`), both below. The image has Glimmer 1.5's model, vision, DFlash-2 drafter, and the `muse` reasoning and tool-call parsers.
 - **`tools/download.sh`:** `hf download` of the pinned Hugging Face revisions, resumable, sha256 checked per file.
 - **`tools/serve.sh`:** `sglang.launch_server` with BF16 KV cache, the NVFP4 drafter (16-token blocks), four requests at once, and the cuDNN FP4 matmul (see below).
 - **`tools/check.py`:** functional checks, including a string argument that looks like a number, plus `--needle N` for a long-context recall test.
@@ -48,6 +48,28 @@ Meta trained Glimmer 1.5 for 4-bit inference (quantization-aware distillation fr
 On SM120 GPUs, SGLang picks Marlin for Glimmer's FP4 layers on its own. Marlin unpacks the weights to BF16 (W4A16), so the FP4 tensor cores sit idle and prefill runs at llama.cpp's speed. `tools/serve.sh` sets `--fp4-gemm-backend flashinfer_cudnn`, which runs the FFN matmuls in NVFP4 on the tensor cores: the scheme Meta trained, and twice the prefill.
 
 The DFlash-2 drafter (about 2.8B, 5 layers, NVFP4 weights) proposes a block of 16 tokens per step and the 30B checks every one, so answers are the same as without it.
+
+### Faster prefill, same math
+
+`tools/patch_muse_prefill.py` changes three things in SGLang at image build time. None of them changes what is computed, only the order of some bf16 and fp32 roundings:
+
+- **Row blocks for the attention matmuls.** The attention projections are NVFP4 weights with BF16 activations, run by the Marlin kernel. For the widest two (query and output gate) Marlin drops from about 80 to 47 TFLOPS on the GB10 once a prefill passes about 2,000 tokens. Feeding it 1,024 rows at a time keeps it at 80.
+- **SiLU and FP4 quantization in one kernel.** The FFN activation goes straight into the FP4 format the down projection reads, without a round trip through memory in BF16. This is SGLang's own kernel, already used for Llama and Qwen.
+- **Residual add and RMSNorm in one kernel.** Glimmer normalizes each sublayer's output before adding it to the residual; the add now happens inside the norm that follows.
+
+Measured with the kit's speed suite on the same image, patches off and on:
+
+| | Patches off | On (default) |
+|---|---:|---:|
+| Prefill at 1K tokens, tok/s | 1,931 | 2,068 (+7%) |
+| Prefill at 7K tokens, tok/s | 2,042 | 2,671 (+31%) |
+| Prefill at 27K tokens, tok/s | 2,181 | 2,549 (+17%) |
+| Decode, weighted, tok/s | 39.4 | 39.4 |
+| 4 requests at once, tok/s | 122 | 130 |
+
+To check that nothing changed, I scored three texts token by token (the README, AGENTS.md and 6,000 random Dutch words) and compared the model's average log-likelihood with and without the patches: −1.3735 / −2.2790 / −3.1900 without, −1.3734 / −2.2722 / −3.1899 with. Top-1 agreement is not a usable test here: changing only the order of the roundings already flips 6 to 23% of the near-ties. `MARLIN_PREFILL_ROWS=0`, `MUSE_FUSED_ADD_NORM=0` and `SGLANG_DISABLE_SILU_FP4_QUANT_FUSION=1` turn them off one by one.
+
+A lossy option, the attention projections on the FP4 tensor cores as well (FP4 activations, scaled per call), gained only another 7% over the row blocks in a test and is not included.
 
 ### The tool-call fix
 
@@ -67,6 +89,9 @@ Copy `.env.example` to `.env` and uncomment what you want to change, then `docke
 | `PARALLEL` | 4 | Requests served at once. |
 | `MEM_FRACTION` | 0.5 | Share of memory for weights, KV cache and CUDA graphs. |
 | `PREFILL_CHUNK` | 8192 | Prefill chunk in tokens. |
+| `MARLIN_PREFILL_ROWS` | 1024 | Row blocks for the attention matmuls in prefill; 0 = off. |
+| `MUSE_FUSED_ADD_NORM` | 1 | 0 = residual add and RMSNorm as separate kernels. |
+| `SGLANG_DISABLE_SILU_FP4_QUANT_FUSION` | 0 | 1 = SiLU and FP4 quantization as separate kernels. |
 | `PORT`, `HOST`, `SERVED_NAME` | 8888, 0.0.0.0, muse-glimmer | |
 | `API_KEY` | empty | Bearer token, when set. |
 | `RESTART` | `no` | `unless-stopped` to come back after a reboot. |
@@ -83,8 +108,9 @@ The kit's speed suite on the Spark, four requests at most, temperature 0, effort
 | llama.cpp INT4, DFlash-2, 7 tokens (`llama.cpp/` default) | 36.9 | 45.8 | 49.7 | 36.1 | 1,080 | 102 | |
 | SGLang NVFP4, Marlin (SGLang's own pick) | 40.1 | 48.1 | 64.2 | 32.1 | 1,119 | 131 | 6.9 (2.6 s) |
 | SGLang NVFP4, CUTLASS FP4 | 39.8 | 48.3 | 59.1 | 31.4 | 1,628 | 128 | 7.8 (1.5 s) |
-| **SGLang NVFP4, cuDNN FP4** (default) | **39.5** | **51.8** | **61.2** | **29.4** | **2,142** | **134** | **7.7 (1.3 s)** |
+| SGLang NVFP4, cuDNN FP4 (default until 2026-12-20) | 39.5 | 51.8 | 61.2 | 29.4 | 2,142 | 134 | 7.7 (1.3 s) |
 | SGLang NVFP4, cuDNN FP4, 8-token blocks | 36.7 | 43.9 | 47.7 | 33.1 | 2,051 | 138 | 8.7 (1.4 s) |
+| **SGLang NVFP4, cuDNN FP4 + prefill patches** (default since 2026-12-20) | **39.4** | **42.1** | **58.7** | **32.3** | **2,549** | **130** | |
 
 Single runs. Between runs of the same setup, decode moved between 37.4 and 39.5 tok/s and four requests at once between 117 and 138 tok/s; the agent loop moves with the number of tool calls the model makes. The prompt cache works in both engines: the same 8K prompt answers in 0.27 s the second time.
 

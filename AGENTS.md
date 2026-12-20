@@ -1,15 +1,16 @@
 # AGENTS.md
 
 Serve Muse Glimmer 1.5 30B (Meta, dense, vision) on one DGX Spark via Docker Compose, with Meta's DFlash-2 drafter.
-Default (repo root): SGLang day-0 image + a tool-parser fix (Dockerfile), Meta's NVFP4 checkpoint, cuDNN FP4 GEMM. Alternative (`llama.cpp/`): llama.cpp
+Default (repo root): SGLang day-0 image + a tool-parser fix and prefill patches (Dockerfile), Meta's NVFP4 checkpoint, cuDNN FP4 GEMM. Alternative (`llama.cpp/`): llama.cpp
 b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 
 ## Layout
 - `compose.yaml`: `download` (`hf download` of the pinned revisions into `main/` and `assistant/`) -> `muse-glimmer`
   (`sglang.launch_server`, healthcheck on `/health`, start_period 30m). Knobs are `${VAR:-default}` plus
   `tools/serve.sh`. `.env.example` documents them. JIT caches in `MODEL_DIR/.jit-cache`.
-- `Dockerfile`: FROM the pinned day-0 image, runs `tools/patch_muse_parser.py` (schema-aware argument decoding);
-  image `muse-glimmer-sglang:871b8b4-r1`.
+- `Dockerfile`: FROM the pinned day-0 image, runs `tools/patch_muse_parser.py` (schema-aware argument decoding)
+  and `tools/patch_muse_prefill.py` (Marlin row blocks, fused SiLU+FP4 quant, fused add+RMSNorm; env switches in
+  compose.yaml); image `muse-glimmer-sglang:871b8b4-r2` (r1 = parser fix only).
 - `tools/download.sh`, `tools/serve.sh`: fetch, launch; keep the directory names in step.
   `tools/check.py`: functional checks (+ `--needle N`), works against both engines.
 - `llama.cpp/`: `compose.yaml` (project `muse-glimmer-llamacpp`, container `muse-glimmer-llamacpp`), `Dockerfile`
@@ -99,3 +100,24 @@ b13502 built from source, Meta's QAD INT4 GGUF (15.7 GB).
 - Lossless only by default (BF16/f16 KV, Meta's trained NVFP4 / INT4 as published). NVFP4 or q4_1 KV only with
   Peter's OK.
 - Never run `hf cache prune` on the Spark.
+
+## Findings (2026-12-20, prefill)
+- Profile of an 8K prefill on r1 (torch profiler, `--admin-api-key` + `SGLANG_TORCH_PROFILER_DIR`): Marlin 39%
+  (q_proj + output gate alone 871 ms of 3.31 s), FFN FP4 GEMMs 32%, act_and_mul + fp4 quantize 10%, RMSNorm +
+  residual add 9%, attention 5%. The attention projections are W4A16 in the checkpoint (no input_scale), so Marlin
+  is the only path for them without going lossy.
+- Marlin q/gate (N 4096, K 6656): 47 TFLOPS at 8192 rows, 79 in 512-1024-row blocks. o_proj (N 6656 > K 4096) does
+  not gain. cuBLAS on dequantized BF16 weights is not faster.
+- `tools/patch_muse_prefill.py`, r2, A/B with one container start per config (tf.py: teacher-forced logprobs on
+  README / AGENTS / 6000 Dutch words vs an exact reference; 8K and 31K prefill):
+  exact 2,330 / 2,181 tok/s, mean logprob -1.3735 / -2.2773 / -3.1900 (restart noise floor: top-1 99.85-100%);
+  + row blocks 2,572 / 2,447; + SiLU+FP4 fusion 2,680 / 2,550; + fused add+norm 2,728 / 2,588, mean logprob
+  -1.3734 / -2.2722 / -3.1899. Top-1 agreement vs exact drops to 76-94% from the row blocks alone (rounding only):
+  teacher-forced top-1 is not a usable lossless test, mean logprob is.
+- Kit speed chains `tune-muse-glimmer-r2off-think` / `-r2on-think` (same image, switches off / on): prefill 1K
+  1,931 / 2,068, 7K 2,042 / 2,671, 27K 2,181 / 2,549; decode weighted 39.4 / 39.4; x4 122.1 / 129.6.
+- After the patches (7K profile, 2.43 s): Marlin 35%, cuDNN FP4 34%, attention 16%, fp4 quantize 7%; the fused norm
+  and SiLU+quant kernels run near memory bandwidth. torch.cat of the row blocks costs ~50 ms.
+- Lossy test, not shipped: attention projections through ModelOptFp4LinearMethod with a per-call activation scale
+  (amax / (6 x 448)): +7% over the row blocks, mean logprob -1.3820 / -2.2853 / -3.1919.
+- `tools/check.py --needle 32000 131072` all ok on r2.
